@@ -27,3 +27,11 @@ if [ "$borrar" = "s" ] || [ "$borrar" = "S" ]; then
         printf 'Se activó CAPTURA_BORRAR=1 en ~/.bashrc (abre un terminal nuevo).\n'
     fi
 fi
+
+read -p "¿Borrar el registro tras cada ejecución? (s/n): " borrar_log
+if [ "$borrar_log" = "s" ] || [ "$borrar_log" = "S" ]; then
+    if ! grep -q "CAPTURA_BORRAR_LOG" "$HOME/.bashrc" 2>/dev/null; then
+        printf '\nexport CAPTURA_BORRAR_LOG=1\n' >> "$HOME/.bashrc"
+        printf 'Se activó CAPTURA_BORRAR_LOG=1 en ~/.bashrc (abre un terminal nuevo).\n'
+    fi
+fi

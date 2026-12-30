@@ -13,8 +13,15 @@
 dir="$HOME/Imágenes/Capturas"
 log=/tmp/captura.log
 MODELO="${MODELO:-gemini-2.5-flash}"
+CAPTURA_BORRAR_LOG="${CAPTURA_BORRAR_LOG:-0}"
 PROMPT="${PROMPT:-Resume brevemente lo que se ve en esta captura de pantalla. Si hay un error, explica la causa y cómo arreglarlo. Si hay una pregunta o petición, respóndela. Responde en español, máximo 60 palabras.}"
 mkdir -p "$dir"
+if [ -f "$log" ] && [ "$(stat -c%s "$log")" -gt 1048576 ]; then
+    mv -f "$log" "$log.old"
+fi
+if [ "$CAPTURA_BORRAR_LOG" = "1" ]; then
+    : > "$log"
+fi
 echo "$(date +%T) lanzado" >> "$log"
 
 CAPTURA_FALLOS=""
