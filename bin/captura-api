@@ -17,15 +17,21 @@ PROMPT="${PROMPT:-Resume brevemente lo que se ve en esta captura de pantalla. Si
 mkdir -p "$dir"
 echo "$(date +%T) lanzado" >> "$log"
 
+CAPTURA_FALLOS=""
 tomar_captura() {
     local img destino="$dir/captura-$(date +%Y%m%d-%H%M%S).png"
+    CAPTURA_FALLOS=""
     if command -v cosmic-screenshot >/dev/null; then
         img=$(systemd-run --user --scope --quiet --unit="app-captura-$$.scope" \
-            cosmic-screenshot --interactive=false --modal=false --notify=false --save-dir "$dir")
+            cosmic-screenshot --interactive=false --modal=false --notify=false --save-dir "$dir" 2>>"$log")
         [ -f "$img" ] && { echo "$img"; return; }
+        CAPTURA_FALLOS="$CAPTURA_FALLOS cosmic-screenshot"
     fi
     for cmd in "gnome-screenshot -f" "spectacle -b -n -f -o" "grim" "scrot"; do
-        command -v "${cmd%% *}" >/dev/null && $cmd "$destino" && [ -f "$destino" ] && { echo "$destino"; return; }
+        if command -v "${cmd%% *}" >/dev/null; then
+            $cmd "$destino" >>"$log" 2>&1 && [ -f "$destino" ] && { echo "$destino"; return; }
+            CAPTURA_FALLOS="$CAPTURA_FALLOS ${cmd%% *}"
+        fi
     done
     return 1
 }
@@ -41,15 +47,16 @@ if [ -z "$GEMINI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
 fi
 export GEMINI_API_KEY OPENROUTER_API_KEY MODELO MODELO_OR PROMPT
 
-img=$(tomar_captura 2>>"$log")
+img=$(tomar_captura)
 if [ ! -f "$img" ]; then
-    aviso "No se pudo tomar la captura"
+    aviso "No se pudo tomar la captura: herramientas probadas:$CAPTURA_FALLOS"
     exit 1
 fi
 
 id=$(notify-send -p -t 30000 "Captura" "Analizando…")
 
-respuesta=$(python3 - "$img" 2>>"$log" <<'PY'
+errfile=$(mktemp)
+respuesta=$(python3 - "$img" 2>>"$errfile" <<'PY'
 import base64, json, os, sys, urllib.request, urllib.error
 
 img = base64.b64encode(open(sys.argv[1], "rb").read()).decode()
@@ -110,12 +117,19 @@ if clave_or:
         print(f"ERROR (OpenRouter): {e!r}", file=sys.stderr)
 PY
 )
+causa=$(head -n 5 "$errfile" | tr '\n' ' ' | head -c 220)
+cat "$errfile" >> "$log"
+rm -f "$errfile"
 
 if [ -z "$respuesta" ]; then
-    aviso "Gemini no respondió. Revisa /tmp/captura.log"
+    aviso "Gemini no respondió: $causa. Revisa /tmp/captura.log"
     exit 1
 fi
 
 echo "$respuesta" >> "$log"
 echo "$respuesta"
 aviso "$respuesta"
+
+if [ "${CAPTURA_BORRAR:-0}" = "1" ]; then
+    rm -f "$img"
+fi

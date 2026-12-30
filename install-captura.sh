@@ -19,3 +19,11 @@ case ":${PATH}:" in
         printf 'export PATH="$HOME/.local/bin:$PATH"\n'
         ;;
 esac
+
+read -p "¿Borrar capturas automáticamente después de enviar? (s/n): " borrar
+if [ "$borrar" = "s" ] || [ "$borrar" = "S" ]; then
+    if ! grep -q "CAPTURA_BORRAR" "$HOME/.bashrc" 2>/dev/null; then
+        printf '\nexport CAPTURA_BORRAR=1\n' >> "$HOME/.bashrc"
+        printf 'Se activó CAPTURA_BORRAR=1 en ~/.bashrc (abre un terminal nuevo).\n'
+    fi
+fi

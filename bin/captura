@@ -13,24 +13,30 @@ PROMPT="${PROMPT:-Resume brevemente lo que se ve en esta captura de pantalla. Si
 mkdir -p "$dir"
 echo "$(date +%T) lanzado" >> "$log"
 
+CAPTURA_FALLOS=""
 tomar_captura() {
     local img destino="$dir/captura-$(date +%Y%m%d-%H%M%S).png"
+    CAPTURA_FALLOS=""
     if command -v cosmic-screenshot >/dev/null; then
         img=$(systemd-run --user --scope --quiet --unit="app-captura-$$.scope" \
-            cosmic-screenshot --interactive=false --modal=false --notify=false --save-dir "$dir")
+            cosmic-screenshot --interactive=false --modal=false --notify=false --save-dir "$dir" 2>>"$log")
         [ -f "$img" ] && { echo "$img"; return; }
+        CAPTURA_FALLOS="$CAPTURA_FALLOS cosmic-screenshot"
     fi
     for cmd in "gnome-screenshot -f" "spectacle -b -n -f -o" "grim" "scrot"; do
-        command -v "${cmd%% *}" >/dev/null && $cmd "$destino" && [ -f "$destino" ] && { echo "$destino"; return; }
+        if command -v "${cmd%% *}" >/dev/null; then
+            $cmd "$destino" >>"$log" 2>&1 && [ -f "$destino" ] && { echo "$destino"; return; }
+            CAPTURA_FALLOS="$CAPTURA_FALLOS ${cmd%% *}"
+        fi
     done
     return 1
 }
 
 aviso() { notify-send -t 8000 "Captura" "$1"; }
 
-img=$(tomar_captura 2>>"$log")
+img=$(tomar_captura)
 if [ ! -f "$img" ]; then
-    aviso "No se pudo tomar la captura"
+    aviso "No se pudo tomar la captura: herramientas probadas:$CAPTURA_FALLOS"
     exit 1
 fi
 
@@ -38,29 +44,37 @@ id=$(notify-send -p -t 30000 "Captura" "Analizando…")
 
 aviso() { notify-send -r "$id" -t 15000 "Captura" "$1"; }
 
+errfile=$(mktemp)
 respuesta=$(python3 -c '
 import base64, json, sys
 data = base64.b64encode(open(sys.argv[1], "rb").read()).decode()
 print(json.dumps({"type": "user", "message": {"role": "user", "content": [
     {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
     {"type": "text", "text": sys.argv[2]},
-]}}))' "$img" "$PROMPT" 2>>"$log" |
+]}}))' "$img" "$PROMPT" 2>>"$errfile" |
     claude -p --model "$MODELO" --effort "$ESFUERZO" --safe-mode --strict-mcp-config --tools "" \
         --no-session-persistence --input-format stream-json --output-format stream-json --verbose \
-        --system-prompt "Analizas capturas de pantalla. Lee con cuidado todo el texto relevante, incluidos números, símbolos y opciones, antes de responder. Ignora menús y elementos que no afecten la pregunta. No inventes lo que no se lea: dilo. Responde solo con la respuesta, sin formato Markdown." 2>>"$log" |
+        --system-prompt "Analizas capturas de pantalla. Lee con cuidado todo el texto relevante, incluidos números, símbolos y opciones, antes de responder. Ignora menús y elementos que no afecten la pregunta. No inventes lo que no se lea: dilo. Responde solo con la respuesta, sin formato Markdown." 2>>"$errfile" |
     python3 -c '
 import json, sys
 for line in sys.stdin:
     data = json.loads(line)
     if data.get("type") == "result":
         text = (data.get("result") or "").strip()
-        print(text, file=sys.stderr if data.get("is_error") else sys.stdout)' 2>>"$log")
+        print(text, file=sys.stderr if data.get("is_error") else sys.stdout)' 2>>"$errfile")
+causa=$(head -n 5 "$errfile" | tr '\n' ' ' | head -c 220)
+cat "$errfile" >> "$log"
+rm -f "$errfile"
 
 if [ -z "$respuesta" ]; then
-    aviso "Claude no respondió. Revisa /tmp/captura.log"
+    aviso "Claude no respondió: $causa. Revisa /tmp/captura.log"
     exit 1
 fi
 
 echo "$respuesta" >> "$log"
 echo "$respuesta"
 aviso "$respuesta"
+
+if [ "${CAPTURA_BORRAR:-0}" = "1" ]; then
+    rm -f "$img"
+fi
